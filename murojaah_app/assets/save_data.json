@@ -1,0 +1,12 @@
+{
+  "stars": 24,
+  "completed_surahs": [
+    "1",
+    "112"
+  ],
+  "settings": {
+    "theme": "mint",
+    "font_size": 30,
+    "audio_enabled": true
+  }
+}

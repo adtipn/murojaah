@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF8EC"/>
+      <stop offset="100%" stop-color="#E8F7F0"/>
+    </linearGradient>
+    <linearGradient id="frame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E9C77B"/>
+      <stop offset="100%" stop-color="#D4A64A"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="#FFFDF7" stroke="url(#frame)" stroke-width="18"/>
+  <rect x="72" y="72" width="368" height="368" rx="60" fill="none" stroke="#F7E7C0" stroke-width="6"/>
+  <!-- Open Mushaf book icon -->
+  <path d="M132 192 C170 174, 224 176, 256 206 C288 176, 342 174, 380 192 L380 344 C342 326, 288 328, 256 356 C224 328, 170 326, 132 344 Z" fill="#14532D"/>
+  <path d="M148 206 C178 193, 222 196, 248 218 L248 334 C220 314, 178 311, 148 324 Z" fill="#FFFDF7"/>
+  <path d="M364 206 C334 193, 290 196, 264 218 L264 334 C292 314, 334 311, 364 324 Z" fill="#FFFDF7"/>
+  <rect x="166" y="232" width="64" height="10" rx="5" fill="#14532D" opacity="0.65"/>
+  <rect x="166" y="256" width="56" height="10" rx="5" fill="#14532D" opacity="0.45"/>
+  <rect x="166" y="280" width="60" height="10" rx="5" fill="#14532D" opacity="0.45"/>
+  <rect x="282" y="232" width="64" height="10" rx="5" fill="#14532D" opacity="0.65"/>
+  <rect x="282" y="256" width="56" height="10" rx="5" fill="#14532D" opacity="0.45"/>
+  <rect x="282" y="280" width="60" height="10" rx="5" fill="#14532D" opacity="0.45"/>
+  <!-- Star badge -->
+  <polygon points="256,104 270,136 305,139 278,161 287,195 256,176 225,195 234,161 207,139 242,136" fill="#F59E0B" stroke="#B7791F" stroke-width="4" stroke-linejoin="round"/>
+</svg>

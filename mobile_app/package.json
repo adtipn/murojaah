@@ -1,0 +1,29 @@
+{
+  "name": "murojaah-ceria-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Murojaah Ceria - Mobile Web (PWA) & Android APK via Capacitor",
+  "scripts": {
+    "sync:assets": "node scripts/sync-assets.mjs",
+    "predev": "npm run sync:assets",
+    "dev": "vite --host",
+    "prebuild": "npm run sync:assets",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "cap:sync": "npm run build && cap sync android",
+    "cap:open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/app": "^7.1.0",
+    "@capacitor/core": "^7.4.3",
+    "@capacitor/status-bar": "^7.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  }
+}

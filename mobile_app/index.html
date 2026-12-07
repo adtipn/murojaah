@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="mint">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#FFFFFF" />
+    <meta
+      name="description"
+      content="Murojaah Ceria — Game sambung ayat Al-Qur'an offline dengan suara murattal per potongan ayat."
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Murojaah Ceria" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>Murojaah Ceria</title>
+    <style>
+      @font-face {
+        font-family: 'Amiri';
+        src: url('./assets/fonts/Amiri-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Amiri';
+        src: url('./assets/fonts/Amiri-Bold.ttf') format('truetype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Header -->
+      <header class="header-bar">
+        <div class="brand">
+          <div class="logo-badge" aria-hidden="true">📖</div>
+          <div class="brand-titles">
+            <h1 class="app-title">Murojaah Ceria</h1>
+            <p class="app-subtitle">Sambung ayatnya, kumpulkan bintang!</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button
+            id="audio-toggle-btn"
+            type="button"
+            class="pill-btn"
+            aria-label="Aktifkan atau matikan suara bacaan"
+          >
+            🔊 Suara
+          </button>
+          <button
+            id="theme-btn"
+            type="button"
+            class="pill-btn"
+            aria-label="Ganti tema warna"
+          >
+            🎨 Mint &amp; Krem
+          </button>
+          <div id="star-badge" class="star-badge" aria-live="polite">⭐ 0</div>
+        </div>
+      </header>
+
+      <!-- Pages -->
+      <main class="pages">
+        <!-- Page 1: Surah Picker -->
+        <section id="page-pick" class="page page-pick" aria-label="Pilih Surat">
+          <div class="pick-top">
+            <div>
+              <h2 class="page-title">Mau murojaah surat apa hari ini?</h2>
+              <p id="pick-subtitle" class="page-subtitle"></p>
+            </div>
+            <div class="pick-controls">
+              <div class="search-wrap">
+                <input
+                  id="search-input"
+                  type="search"
+                  class="search-input"
+                  placeholder="🔍 Cari surat atau nomor..."
+                  autocomplete="off"
+                  aria-label="Cari surat atau nomor"
+                />
+                <button
+                  id="search-clear-btn"
+                  type="button"
+                  class="search-clear-btn"
+                  aria-label="Hapus pencarian"
+                  hidden
+                >
+                  ✕
+                </button>
+              </div>
+              <div class="filter-pills" role="group" aria-label="Filter status surat">
+                <button
+                  id="filter-all"
+                  type="button"
+                  class="filter-pill is-checked"
+                  aria-pressed="true"
+                >
+                  Semua
+                </button>
+                <button
+                  id="filter-todo"
+                  type="button"
+                  class="filter-pill"
+                  aria-pressed="false"
+                >
+                  Belum
+                </button>
+                <button
+                  id="filter-done"
+                  type="button"
+                  class="filter-pill"
+                  aria-pressed="false"
+                >
+                  Selesai
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pick-scroll">
+            <div id="pick-grid" class="pick-grid"></div>
+          </div>
+        </section>
+
+        <!-- Page 2: Play Board -->
+        <section id="page-play" class="page page-play" aria-label="Papan Murojaah" hidden>
+          <div class="play-top">
+            <div class="play-header-row">
+              <button id="back-btn" type="button" class="ctrl-btn">← Surat</button>
+              <div class="play-surah-meta">
+                <h2 id="surah-title" class="surah-title"></h2>
+                <span id="surah-arabic-title" class="surah-arabic-title" dir="rtl" lang="ar"></span>
+                <span id="surah-tag" class="surah-tag"></span>
+              </div>
+            </div>
+
+            <div class="play-progress-row">
+              <div
+                id="surah-progress-track"
+                class="progress-track"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuenow="0"
+                aria-valuemax="1"
+                aria-label="Progres murojaah surat"
+              >
+                <div id="surah-progress-fill" class="progress-fill"></div>
+              </div>
+              <span id="ayah-info" class="ayah-info"></span>
+            </div>
+
+            <div class="play-tools-row">
+              <button
+                id="listen-btn"
+                type="button"
+                class="ctrl-btn audio-btn"
+                title="Dengar ulang ayat yang sedang dibaca"
+              >
+                🔊 Dengar
+              </button>
+              <button
+                id="hint-audio-btn"
+                type="button"
+                class="ctrl-btn audio-hint-btn"
+                title="Dengar suara potongan berikutnya sebagai petunjuk"
+              >
+                🎧 Bantu
+              </button>
+              <div class="play-tools-spacer"></div>
+              <button
+                id="font-minus-btn"
+                type="button"
+                class="ctrl-btn font-btn"
+                aria-label="Perkecil tulisan Arab"
+                title="Perkecil tulisan"
+              >
+                A−
+              </button>
+              <button
+                id="font-plus-btn"
+                type="button"
+                class="ctrl-btn font-btn"
+                aria-label="Perbesar tulisan Arab"
+                title="Perbesar tulisan"
+              >
+                A+
+              </button>
+            </div>
+          </div>
+
+          <div class="mushaf-paper">
+            <div class="mushaf-inner">
+              <div id="mushaf-display" class="mushaf-display"></div>
+            </div>
+          </div>
+
+          <p id="hint-label" class="hint-label" aria-live="polite">
+            Pilih lanjutan ayat yang benar 👇
+          </p>
+
+          <div id="choices-row" class="choices-row" role="group" aria-label="Pilihan lanjutan ayat"></div>
+        </section>
+
+        <!-- Page 3: Completion -->
+        <section id="page-done" class="page page-done" aria-label="Surat Selesai" hidden>
+          <div class="done-card">
+            <div class="done-emoji" aria-hidden="true">🎉🌟🎉</div>
+            <h2 id="done-title" class="done-title">Alhamdulillah! 🌟</h2>
+            <p id="done-subtitle" class="done-subtitle"></p>
+
+            <div class="done-stats">
+              <div class="stat-box">
+                <div id="stat-stars" class="stat-value stat-stars">+0 ⭐</div>
+                <div class="stat-caption">bintang didapat</div>
+              </div>
+              <div class="stat-box">
+                <div id="stat-wrong" class="stat-value stat-wrong">0</div>
+                <div class="stat-caption">kali salah</div>
+              </div>
+            </div>
+
+            <div class="done-actions">
+              <div class="done-secondary-row">
+                <button
+                  id="listen-surah-btn"
+                  type="button"
+                  class="ctrl-btn"
+                  title="Dengar bacaan surat secara utuh"
+                >
+                  🔊 Dengar Surat
+                </button>
+                <button id="repeat-btn" type="button" class="ctrl-btn">🔁 Ulangi</button>
+              </div>
+              <button id="choose-surah-btn" type="button" class="primary-btn">
+                📚 Pilih Surat Lain
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
