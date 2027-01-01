@@ -190,26 +190,36 @@ def test_main_window_flow(qapp: QApplication, tmp_path: Path) -> None:
     window.close()
 
 
-def test_bundled_juz30_dataset_integrity(tmp_path: Path) -> None:
+def test_bundled_full_quran_dataset_integrity(tmp_path: Path) -> None:
     bundled_surat = APP_DIR / "assets" / "data_surat.json"
     fm = FileManager(surat_path=bundled_surat, save_path=tmp_path / "save.json")
     engine = GameEngine(fm, rng=random.Random(123))
 
     surah_list = engine.get_surah_list()
-    expected_ids = ["1"] + [str(n) for n in range(78, 115)]
+    expected_ids = [str(n) for n in range(1, 115)]
     assert [s["id"] for s in surah_list] == expected_ids
-    assert sum(s["ayat_count"] for s in surah_list) == 571
+    assert sum(s["ayat_count"] for s in surah_list) == 6236
 
+    covered_juz: set[int] = set()
     for item in surah_list:
         sid = item["id"]
+        assert item["juz"], f"Missing Juz metadata for surah {sid}"
+        covered_juz.update(item["juz"])
         engine.select_surah(sid)
         assert engine.shows_ayah_markers is True
         if sid != "1":
             assert not engine.current_chunks[0].startswith("بِسْمِ")
         for chunk in engine.current_chunks:
-            assert 1 <= len(chunk.split()) <= 3
+            # Exclude standalone waqf/rub-el-hizb marks (e.g. ۛ, ۖ, ۞, ۩) when counting words;
+            # Imlaei tokens like "يَا قَوْمِ" count as 1 Quranic word in Uthmani/timings.
+            words = [w for w in chunk.split() if any("\u0621" <= ch <= "\u064a" for ch in w)]
+            assert 1 <= len(words) <= 5
         choices = engine.get_current_choices()
         assert len(choices) == 3 and len(set(choices)) == 3
+
+    assert covered_juz == set(range(1, 31))
+    baqarah = next(s for s in surah_list if s["id"] == "2")
+    assert baqarah["juz"] == [1, 2, 3]
 
 
 def test_surah_picker_compact_search_and_filter(qapp: QApplication, tmp_path: Path) -> None:
@@ -221,23 +231,39 @@ def test_surah_picker_compact_search_and_filter(qapp: QApplication, tmp_path: Pa
     window.show()
     qapp.processEvents()
 
-    assert window.pick_grid.count() == 38
+    assert window.pick_grid.count() == 114
     first_card = window.pick_grid.itemAt(0).widget()
     assert first_card is not None and first_card.height() <= 120
-    assert "2 / 38" in window.pick_subtitle.text()
+    assert "2 / 114" in window.pick_subtitle.text()
 
     # Filter pills
     window.filter_buttons["done"].click()
     assert window.pick_grid.count() == 2
     window.filter_buttons["todo"].click()
-    assert window.pick_grid.count() == 36
+    assert window.pick_grid.count() == 112
     window.filter_buttons["all"].click()
-    assert window.pick_grid.count() == 38
+    assert window.pick_grid.count() == 114
+
+    # Juz filter dropdown (1..30)
+    assert window.juz_filter.count() == 31  # Semua Juz + Juz 1..30
+    window.juz_filter.setCurrentIndex(1)  # Juz 1: Al-Fatihah + Al-Baqarah
+    assert window.pick_grid.count() == 2
+    assert window.pick_grid.itemAt(0).widget().surah_id == "1"
+    assert window.pick_grid.itemAt(1).widget().surah_id == "2"
+
+    window.juz_filter.setCurrentIndex(30)  # Juz 30: 37 surahs (78..114)
+    assert window.pick_grid.count() == 37
+    window.juz_filter.setCurrentIndex(0)  # Semua Juz
+    assert window.pick_grid.count() == 114
 
     # Live search by name and number
     window.search_input.setText("duha")
     assert window.pick_grid.count() == 1
     assert window.pick_grid.itemAt(0).widget().surah_id == "93"
+
+    window.search_input.setText("baqarah")
+    assert window.pick_grid.count() == 1
+    assert window.pick_grid.itemAt(0).widget().surah_id == "2"
 
     window.search_input.setText("108")
     assert window.pick_grid.count() == 1
@@ -298,6 +324,12 @@ class _FakeAudioPlayer(QObject):
         self.playback_changed.emit(True, (0, 7))
         return True
 
+    def play_wrong_sound(self) -> bool:
+        if not self.enabled:
+            return False
+        self.calls.append(("wrong_sfx", None))
+        return True
+
     def stop(self) -> None:
         was = self.is_playing
         self.is_playing = False
@@ -312,17 +344,24 @@ class _FakeAudioPlayer(QObject):
 def test_bundled_offline_audio_and_timings_integrity(qapp: QApplication, tmp_path: Path) -> None:
     bundled_surat = APP_DIR / "assets" / "data_surat.json"
     bundled_audio = APP_DIR / "assets" / "audio"
+    bundled_ids = {"1"} | {str(n) for n in range(78, 115)}
     engine = GameEngine(FileManager(surat_path=bundled_surat, save_path=tmp_path / "save.json"))
-    player = ChunkAudioPlayer(audio_dir=bundled_audio, enabled=True)
+    player = ChunkAudioPlayer(
+        audio_dir=bundled_audio, cache_dir=tmp_path / "audio_cache", enabled=True
+    )
 
     assert player.reciter_name != ""
     total_checked = 0
     for item in engine.get_surah_list():
         sid = item["id"]
         engine.select_surah(sid)
-        assert player.has_surah_audio(sid), f"Missing offline MP3/timings for surah {sid}"
-        mp3 = player.get_surah_file(sid)
-        assert mp3 is not None and mp3.stat().st_size > 10_000
+        assert player.has_surah_audio(sid), f"Missing audio metadata/timings for surah {sid}"
+        if sid in bundled_ids:
+            mp3 = player.get_surah_file(sid)
+            assert mp3 is not None and mp3.stat().st_size > 10_000
+        else:
+            url = player.get_surah_audio_url(sid)
+            assert url is not None and url.startswith("https://")
 
         prev_start = -1
         for ci in range(engine.total_chunks):
@@ -334,7 +373,7 @@ def test_bundled_offline_audio_and_timings_integrity(qapp: QApplication, tmp_pat
             prev_start = st
             total_checked += 1
 
-    assert total_checked == 1298
+    assert total_checked == 33772
     player.shutdown()
 
 
@@ -409,3 +448,238 @@ def test_ui_voice_per_chunk_and_controls(qapp: QApplication, tmp_path: Path) -> 
     assert window.hint_audio_button.isEnabled()
 
     window.close()
+
+
+# --------------------------------------------------------------------------- resume murojaah
+def test_engine_resume_murojaah_persistence_and_repair(tmp_path: Path) -> None:
+    fm = _fm(tmp_path)
+    engine = GameEngine(fm, rng=random.Random(11))
+    assert engine.get_resume_info() is None
+
+    # Play first 3 chunks of Al-Fatihah (completes ayah 1, stops at ayah 2 chunk 0).
+    assert engine.select_surah("1") is False
+    for idx in range(3):
+        res = engine.submit_answer(engine.current_chunks[idx])
+        assert res["correct"] is True
+
+    assert engine.current_index == 3 and engine.current_ayah == 2
+
+    # Simulate closing and reopening the app with a fresh GameEngine instance.
+    reopened = GameEngine(fm, rng=random.Random(11))
+    info = reopened.get_resume_info()
+    assert info is not None
+    assert info["surah_id"] == "1"
+    assert info["chunk_index"] == 3
+    assert info["current_ayah"] == 2
+    assert info["total_ayat"] == 7
+
+    surah_item = next(s for s in reopened.get_surah_list() if s["id"] == "1")
+    assert surah_item["progress_chunks"] == 3
+    assert surah_item["progress_ayah"] == 2
+
+    # Selecting the surah resumes from chunk 3 (ayah 2) with ayah 1 already revealed.
+    assert reopened.select_surah("1") is True
+    assert reopened.current_index == 3
+    assert reopened.current_ayah == 2
+    assert len(reopened.revealed) == 3
+
+    # Completing the rest of the surah clears its saved progress.
+    for idx in range(3, reopened.total_chunks):
+        assert reopened.submit_answer(reopened.current_chunks[idx])["correct"] is True
+    assert reopened.is_completed is True
+    assert reopened.get_resume_info() is None
+    assert reopened.get_saved_progress("1") == 0
+    saved = fm.load_save_data()
+    assert saved["surah_progress"] == {}
+    assert saved["last_surah_id"] is None
+
+    # Repair drops invalid progress entries and dangling last_surah_id.
+    fm.save_path.write_text(
+        json.dumps({
+            "stars": 3,
+            "completed_surahs": [],
+            "surah_progress": {"1": -2, "112": 2, "bad": "oops", "bool": True},
+            "last_surah_id": "999",
+        }),
+        encoding="utf-8",
+    )
+    repaired = fm.load_save_data()
+    assert repaired["surah_progress"] == {"112": 2}
+    assert repaired["last_surah_id"] is None
+    fallback_engine = GameEngine(fm)
+    fallback_info = fallback_engine.get_resume_info()
+    assert fallback_info is not None and fallback_info["surah_id"] == "112"
+
+
+def test_main_window_resume_banner_and_restart(qapp: QApplication, tmp_path: Path) -> None:
+    fm = _fm(tmp_path)
+    engine1 = GameEngine(fm, rng=random.Random(5))
+    win1 = MainWindow(engine1)
+    win1.show()
+    qapp.processEvents()
+    assert not win1.resume_banner.isVisible()
+
+    # Play 2 chunks of Al-Ikhlas (completes ayah 1, stops at ayah 2), then close window.
+    win1.start_surah("112")
+    for idx in range(2):
+        expected = engine1.current_chunks[idx]
+        btn = next(b for b in win1.choice_buttons if b.text() == expected)
+        btn.click()
+        qapp.processEvents()
+        _wait_ms(450)
+    win1.close()
+
+    # Reopen window with fresh engine: resume banner should be visible for Al-Ikhlas Ayat 2.
+    engine2 = GameEngine(fm, rng=random.Random(5))
+    win2 = MainWindow(engine2)
+    win2.show()
+    qapp.processEvents()
+    assert win2.resume_banner.isVisible()
+    assert "Al-Ikhlas" in win2.resume_surah_label.text()
+    assert "Ayat 2 / 4" in win2.resume_meta_label.text()
+
+    # Clicking "Lanjutkan" resumes directly at Ayat 2 with Ayat 1 already displayed.
+    win2.resume_continue_button.click()
+    qapp.processEvents()
+    assert win2.pages.currentIndex() == PAGE_PLAY
+    assert engine2.current_surah_id == "112"
+    assert engine2.current_index == 2
+    assert engine2.current_ayah == 2
+    assert "\uFD3F١\uFD3E" in win2.mushaf_display.toPlainText()
+    assert "Melanjutkan dari Ayat 2" in win2.hint_label.text()
+
+    # Go back to picker and click "Mulai Ulang" -> restarts from chunk 0 (Ayat 1).
+    win2._go_to_picker()
+    qapp.processEvents()
+    assert win2.resume_banner.isVisible()
+    win2.resume_restart_button.click()
+    qapp.processEvents()
+    assert win2.pages.currentIndex() == PAGE_PLAY
+    assert engine2.current_index == 0
+    assert engine2.current_ayah == 1
+    assert engine2.get_resume_info() is None
+    win2.close()
+
+
+# --------------------------------------------------------------------------- rate limiter & buzzer
+def test_engine_rate_limiter_escalates_and_resets(tmp_path: Path) -> None:
+    from core.constants import (
+        RATE_LIMIT_COOLDOWN_MS,
+        RATE_LIMIT_MAX_COOLDOWN_MS,
+        RATE_LIMIT_STEP_MS,
+        WRONG_DISABLE_MS,
+    )
+
+    now = [1000.0]
+    fm = _fm(tmp_path)
+    engine = GameEngine(fm, rng=random.Random(9), clock_ms=lambda: now[0])
+    engine.select_surah("112")
+
+    choices = engine.get_current_choices()
+    expected = engine.current_chunks[0]
+    wrongs = [c for c in choices if c != expected]
+
+    # 1st wrong tap: brief anti-mash cooldown, not yet escalated
+    r1 = engine.submit_answer(wrongs[0])
+    assert r1["correct"] is False
+    assert r1["wrong_streak"] == 1
+    assert r1["rate_limited"] is False
+    assert r1["cooldown_ms"] == WRONG_DISABLE_MS
+
+    # 2nd consecutive wrong tap on same chunk: triggers rate limiter
+    now[0] += 600.0
+    r2 = engine.submit_answer(wrongs[1])
+    assert r2["correct"] is False
+    assert r2["wrong_streak"] == 2
+    assert r2["rate_limited"] is True
+    assert r2["cooldown_ms"] == RATE_LIMIT_COOLDOWN_MS
+
+    # 3rd consecutive wrong tap: escalates cooldown
+    now[0] += 600.0
+    r3 = engine.submit_answer(wrongs[0])
+    assert r3["rate_limited"] is True
+    assert r3["cooldown_ms"] == min(
+        RATE_LIMIT_MAX_COOLDOWN_MS, RATE_LIMIT_COOLDOWN_MS + RATE_LIMIT_STEP_MS
+    )
+
+    # Correct answer resets wrong_streak
+    rc = engine.submit_answer(expected)
+    assert rc["correct"] is True
+    assert rc["wrong_streak"] == 0
+    assert rc["rate_limited"] is False
+    assert engine.wrong_streak == 0
+
+    # After window expires, a single wrong tap on the next chunk is not rate-limited
+    now[0] += 10_000.0
+    next_choices = engine.get_current_choices()
+    next_expected = engine.current_chunks[1]
+    next_wrong = next(c for c in next_choices if c != next_expected)
+    r4 = engine.submit_answer(next_wrong)
+    assert r4["rate_limited"] is False
+    assert r4["cooldown_ms"] == WRONG_DISABLE_MS
+
+
+def test_ui_rate_limiter_locks_all_buttons_and_plays_wrong_sound(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    fm = _fm(tmp_path)
+    engine = GameEngine(fm, rng=random.Random(19))
+    spy = _FakeAudioPlayer(enabled=True)
+    window = MainWindow(engine, audio_player=spy)
+    window.show()
+    qapp.processEvents()
+
+    window.start_surah("112")
+    qapp.processEvents()
+
+    expected = engine.current_chunks[0]
+    wrong_btns = [b for b in window.choice_buttons if b.text() != expected]
+    correct_btn = next(b for b in window.choice_buttons if b.text() == expected)
+
+    # 1st wrong click: plays wrong SFX and locks ALL choice buttons to prevent mashing
+    spy.calls.clear()
+    wrong_btns[0].click()
+    qapp.processEvents()
+    assert ("wrong_sfx", None) in spy.calls
+    assert wrong_btns[0].property("answerState") == "wrong"
+    assert not wrong_btns[0].isEnabled()
+    assert not wrong_btns[1].isEnabled()
+    assert wrong_btns[1].property("answerState") == "cooldown"
+    assert not correct_btn.isEnabled()
+
+    # After 500ms anti-mash lock expires, buttons re-enable
+    _wait_ms(580)
+    assert all(b.isEnabled() for b in window.choice_buttons)
+
+    # 2nd consecutive wrong click triggers rate-limit cooldown + countdown hint + wrong SFX
+    spy.calls.clear()
+    wrong_btns[1].click()
+    qapp.processEvents()
+    assert ("wrong_sfx", None) in spy.calls
+    assert all(not b.isEnabled() for b in window.choice_buttons)
+    assert window.hint_label.property("hintState") == "rateLimited"
+    assert "Tunggu" in window.hint_label.text()
+
+    # Muting silences wrong SFX
+    window.audio_toggle_button.click()
+    window._cancel_pending_transitions()
+    spy.calls.clear()
+    wrong_btns[0].click()
+    qapp.processEvents()
+    assert not any(kind == "wrong_sfx" for kind, _ in spy.calls)
+    window.close()
+
+
+def test_chunk_audio_player_wrong_sound_synthesis(qapp: QApplication, tmp_path: Path) -> None:
+    from core.audio_player import _synthesize_wrong_wav_bytes
+
+    wav_bytes = _synthesize_wrong_wav_bytes()
+    assert wav_bytes[:4] == b"RIFF" and b"WAVE" in wav_bytes[:16]
+    assert len(wav_bytes) > 10_000
+
+    player = ChunkAudioPlayer(audio_dir=tmp_path / "no_audio", enabled=False)
+    assert player.play_wrong_sound() is False
+    player.set_enabled(True)
+    # Must not crash in offscreen mode
+    player.play_wrong_sound()
+    player.shutdown()

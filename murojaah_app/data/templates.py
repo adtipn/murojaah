@@ -69,6 +69,8 @@ DEFAULT_SURAT_DATA: dict[str, Any] = {
 DEFAULT_SAVE_DATA: dict[str, Any] = {
     "stars": 0,
     "completed_surahs": [],
+    "surah_progress": {},
+    "last_surah_id": None,
     "settings": {
         "theme": DEFAULT_THEME,
         "font_size": FONT_SIZE_MUSHAF_DEFAULT,

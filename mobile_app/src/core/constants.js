@@ -79,6 +79,14 @@ export const WRONG_DISABLE_MS = 500;
 export const SHAKE_DURATION_MS = 360;
 export const SHAKE_AMPLITUDE_PX = 10;
 
+// Anti-guess rate limiter (locks all choices briefly on wrong tap, escalates on spam)
+export const RATE_LIMIT_WRONG_THRESHOLD = 2;
+export const RATE_LIMIT_WINDOW_MS = 4000;
+export const RATE_LIMIT_MAX_ATTEMPTS = 3;
+export const RATE_LIMIT_COOLDOWN_MS = 2500;
+export const RATE_LIMIT_STEP_MS = 1000;
+export const RATE_LIMIT_MAX_COOLDOWN_MS = 5000;
+
 // UI copy
 export const COMPLETION_MESSAGE = 'Alhamdulillah! 🌟';
 export const CHOOSE_OTHER_SURAH_LABEL = '📚 Pilih Surat Lain';
@@ -89,8 +97,11 @@ export const LISTEN_AYAH_LABEL = '🔊 Dengar';
 export const HINT_AUDIO_LABEL = '🎧 Bantu';
 export const LISTEN_SURAH_LABEL = '🔊 Dengar Surat';
 export const STOP_AUDIO_LABEL = '⏹ Berhenti';
+export const RESUME_LABEL = '▶ Lanjutkan';
+export const RESTART_SURAH_LABEL = '↺ Mulai Ulang';
 
 export const HINT_DEFAULT = 'Pilih lanjutan ayat yang benar 👇';
 export const HINT_CORRECT = 'MasyaAllah, benar! ✨';
 export const HINT_WRONG = 'Coba lagi ya, kamu pasti bisa! 💪';
+export const HINT_RATE_LIMITED = 'Pelan-pelan ya, baca dulu 📖 Tunggu {seconds} detik...';
 export const HINT_AUDIO_PLAYING = 'Dengarkan baik-baik lalu pilih tulisannya 🎧';

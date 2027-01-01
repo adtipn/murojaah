@@ -69,6 +69,8 @@ export const DEFAULT_SURAT_DATA = {
 export const DEFAULT_SAVE_DATA = {
   stars: 0,
   completed_surahs: [],
+  surah_progress: {},
+  last_surah_id: null,
   settings: {
     theme: DEFAULT_THEME,
     font_size: FONT_SIZE_MUSHAF_DEFAULT,

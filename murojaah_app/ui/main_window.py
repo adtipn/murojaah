@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import math
+import time
+
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -38,6 +42,8 @@ from core.constants import (
     LISTEN_AYAH_LABEL,
     LISTEN_SURAH_LABEL,
     REPEAT_LABEL,
+    RESTART_SURAH_LABEL,
+    RESUME_LABEL,
     STOP_AUDIO_LABEL,
     THEMES,
     WINDOW_DEFAULT_HEIGHT,
@@ -46,7 +52,7 @@ from core.constants import (
     WINDOW_MIN_WIDTH,
     WRONG_DISABLE_MS,
 )
-from core.game_engine import GameEngine
+from core.game_engine import GameEngine, format_juz_label
 from ui.custom_widgets import (
     AnimatedChoiceButton,
     MushafDisplay,
@@ -61,6 +67,7 @@ PAGE_PICK, PAGE_PLAY, PAGE_DONE = 0, 1, 2
 HINT_DEFAULT = "Pilih lanjutan ayat yang benar 👇"
 HINT_CORRECT = "MasyaAllah, benar! ✨"
 HINT_WRONG = "Coba lagi ya, kamu pasti bisa! 💪"
+HINT_RATE_LIMITED = "Pelan-pelan ya, baca dulu 📖 Tunggu {seconds} detik..."
 HINT_AUDIO_PLAYING = "Dengarkan baik-baik lalu pilih tulisannya 🎧"
 
 
@@ -86,7 +93,9 @@ class MainWindow(QMainWindow):
 
         self._is_transitioning = False
         self._pick_filter = "all"
+        self._pick_juz: int | None = None
         self._pick_columns = 5
+        self._resume_surah_id: str | None = None
         self._playing_chunk_range: tuple[int, int] | None = None
         self._is_playing_full_surah = False
 
@@ -96,7 +105,12 @@ class MainWindow(QMainWindow):
 
         self._hint_timer = QTimer(self)
         self._hint_timer.setSingleShot(True)
-        self._hint_timer.timeout.connect(lambda: self.hint_label.setText(HINT_DEFAULT))
+        self._hint_timer.timeout.connect(self._reset_hint_label)
+
+        self._cooldown_deadline = 0.0
+        self._cooldown_timer = QTimer(self)
+        self._cooldown_timer.setInterval(200)
+        self._cooldown_timer.timeout.connect(self._on_cooldown_tick)
 
         self.setWindowTitle(APP_TITLE)
         self.resize(WINDOW_DEFAULT_WIDTH, WINDOW_DEFAULT_HEIGHT)
@@ -197,6 +211,16 @@ class MainWindow(QMainWindow):
         self.search_input.textChanged.connect(self._rebuild_surah_grid)
         top.addWidget(self.search_input, alignment=Qt.AlignVCenter)
 
+        self.juz_filter = QComboBox()
+        self.juz_filter.setObjectName("JuzFilter")
+        self.juz_filter.setCursor(Qt.PointingHandCursor)
+        self.juz_filter.setToolTip("Saring surat berdasarkan Juz 1–30")
+        self.juz_filter.addItem("Semua Juz", None)
+        for juz_num in range(1, 31):
+            self.juz_filter.addItem(f"Juz {juz_num}", juz_num)
+        self.juz_filter.currentIndexChanged.connect(self._on_juz_filter_changed)
+        top.addWidget(self.juz_filter, alignment=Qt.AlignVCenter)
+
         self._filter_group = QButtonGroup(self)
         self._filter_group.setExclusive(True)
         self.filter_buttons: dict[str, QPushButton] = {}
@@ -212,6 +236,43 @@ class MainWindow(QMainWindow):
             self.filter_buttons[key] = btn
             top.addWidget(btn, alignment=Qt.AlignVCenter)
         lay.addLayout(top)
+
+        # --- Resume banner (shown only when a surah is in progress)
+        self.resume_banner = QFrame()
+        self.resume_banner.setObjectName("ResumeBanner")
+        rb_lay = QHBoxLayout(self.resume_banner)
+        rb_lay.setContentsMargins(16, 12, 16, 12)
+        rb_lay.setSpacing(12)
+
+        rb_info = QVBoxLayout()
+        rb_info.setSpacing(2)
+        rb_kicker = QLabel("📖 Lanjutkan Murojaah")
+        rb_kicker.setObjectName("ResumeKicker")
+        self.resume_surah_label = QLabel()
+        self.resume_surah_label.setObjectName("ResumeSurahTitle")
+        self.resume_meta_label = QLabel()
+        self.resume_meta_label.setObjectName("ResumeMeta")
+        rb_info.addWidget(rb_kicker)
+        rb_info.addWidget(self.resume_surah_label)
+        rb_info.addWidget(self.resume_meta_label)
+        rb_lay.addLayout(rb_info, stretch=1)
+
+        self.resume_restart_button = QPushButton(RESTART_SURAH_LABEL)
+        self.resume_restart_button.setObjectName("SecondaryButton")
+        self.resume_restart_button.setCursor(Qt.PointingHandCursor)
+        self.resume_restart_button.setToolTip("Mulai ulang surat ini dari ayat 1")
+        self.resume_restart_button.clicked.connect(self._on_resume_restart_clicked)
+        rb_lay.addWidget(self.resume_restart_button, alignment=Qt.AlignVCenter)
+
+        self.resume_continue_button = QPushButton(RESUME_LABEL)
+        self.resume_continue_button.setObjectName("PrimaryButton")
+        self.resume_continue_button.setCursor(Qt.PointingHandCursor)
+        self.resume_continue_button.setToolTip("Lanjutkan murojaah dari ayat terakhir")
+        self.resume_continue_button.clicked.connect(self._on_resume_continue_clicked)
+        rb_lay.addWidget(self.resume_continue_button, alignment=Qt.AlignVCenter)
+
+        self.resume_banner.setVisible(False)
+        lay.addWidget(self.resume_banner)
 
         self.pick_scroll = QScrollArea()
         self.pick_scroll.setWidgetResizable(True)
@@ -548,6 +609,11 @@ class MainWindow(QMainWindow):
         self._pick_filter = filter_key
         self._rebuild_surah_grid()
 
+    def _on_juz_filter_changed(self, _index: int) -> None:
+        data = self.juz_filter.currentData()
+        self._pick_juz = int(data) if isinstance(data, int) else None
+        self._rebuild_surah_grid()
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         if hasattr(self, "pick_grid") and self.pages.currentIndex() == PAGE_PICK:
@@ -555,7 +621,32 @@ class MainWindow(QMainWindow):
             if cols != self._pick_columns:
                 self._rebuild_surah_grid()
 
+    def _update_resume_banner(self) -> None:
+        info = self.engine.get_resume_info()
+        if info is None:
+            self._resume_surah_id = None
+            self.resume_banner.setVisible(False)
+            return
+
+        self._resume_surah_id = info["surah_id"]
+        arabic = f" · {info['nama_arab']}" if info["nama_arab"] else ""
+        self.resume_surah_label.setText(f"Surat {info['surah_id']}: {info['nama']}{arabic}")
+        self.resume_meta_label.setText(
+            f"Terakhir di Ayat {info['current_ayah']} / {info['total_ayat']}  ·  "
+            f"{info['chunk_index']}/{info['total_chunks']} potongan"
+        )
+        self.resume_banner.setVisible(True)
+
+    def _on_resume_continue_clicked(self) -> None:
+        if self._resume_surah_id is not None:
+            self.start_surah(self._resume_surah_id, resume=True)
+
+    def _on_resume_restart_clicked(self) -> None:
+        if self._resume_surah_id is not None:
+            self.start_surah(self._resume_surah_id, resume=False)
+
     def _rebuild_surah_grid(self) -> None:
+        self._update_resume_banner()
         while self.pick_grid.count():
             item = self.pick_grid.takeAt(0)
             if item.widget() is not None:
@@ -575,12 +666,15 @@ class MainWindow(QMainWindow):
         query = self.search_input.text().strip().lower()
         filtered = []
         for s in all_surahs:
+            if self._pick_juz is not None and self._pick_juz not in s.get("juz", []):
+                continue
             if self._pick_filter == "done" and not s["completed"]:
                 continue
             if self._pick_filter == "todo" and s["completed"]:
                 continue
             if query:
-                haystack = f"{s['id']} {s['nama']} {s['nama_arab']}".lower()
+                juz_tokens = " ".join(f"juz {j}" for j in s.get("juz", []))
+                haystack = f"{s['id']} {s['nama']} {s['nama_arab']} {juz_tokens}".lower()
                 if query not in haystack:
                     continue
             filtered.append(s)
@@ -613,17 +707,17 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(PAGE_PICK)
         self._sync_audio_controls()
 
-    def start_surah(self, surah_id: str) -> None:
-        """Open a surah on the play page from its first chunk."""
+    def start_surah(self, surah_id: str, *, resume: bool = True) -> None:
+        """Open a surah on the play page (resuming from saved progress if available)."""
         self._cancel_pending_transitions()
         self.audio_player.stop()
-        self.engine.select_surah(surah_id)
+        resumed = self.engine.select_surah(surah_id, resume=resume)
         self.audio_player.load_surah(surah_id)
         self.pages.setCurrentIndex(PAGE_PLAY)
-        self._refresh_play()
+        self._refresh_play(resumed=resumed)
 
     def _on_repeat(self) -> None:
-        self.start_surah(self.engine.current_surah_id)
+        self.start_surah(self.engine.current_surah_id, resume=False)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         self._cancel_pending_transitions()
@@ -631,9 +725,37 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     # ================================================================= gameplay
+    def _set_hint_state(self, state: str) -> None:
+        self.hint_label.setProperty("hintState", state)
+        self._repolish(self.hint_label)
+
+    def _reset_hint_label(self) -> None:
+        self._cooldown_timer.stop()
+        self._cooldown_deadline = 0.0
+        self._set_hint_state("default")
+        self.hint_label.setText(HINT_DEFAULT)
+
+    def _start_rate_limit_countdown(self, cooldown_ms: int) -> None:
+        self._hint_timer.stop()
+        self._cooldown_deadline = time.monotonic() + max(0, int(cooldown_ms)) / 1000.0
+        self._set_hint_state("rateLimited")
+        self._on_cooldown_tick()
+        self._cooldown_timer.start()
+
+    def _on_cooldown_tick(self) -> None:
+        remaining = self._cooldown_deadline - time.monotonic()
+        if remaining <= 0.0:
+            self._reset_hint_label()
+            return
+        seconds = max(1, math.ceil(remaining))
+        self.hint_label.setText(HINT_RATE_LIMITED.format(seconds=seconds))
+
     def _cancel_pending_transitions(self) -> None:
         self._next_turn_timer.stop()
         self._hint_timer.stop()
+        self._cooldown_timer.stop()
+        self._cooldown_deadline = 0.0
+        self._set_hint_state("default")
         self._is_transitioning = False
         for btn in self.choice_buttons:
             btn.reset_state()
@@ -650,12 +772,17 @@ class MainWindow(QMainWindow):
             scroll_to_bottom=scroll_to_bottom,
         )
 
-    def _refresh_play(self) -> None:
+    def _refresh_play(self, *, resumed: bool = False) -> None:
         eng = self.engine
         self.star_badge.set_stars(eng.stars)
         self.surah_title_label.setText(eng.current_surah_name)
         self.surah_arabic_label.setText(eng.current_surah_arabic_name)
-        self.surah_tag_label.setText(f"Surat {eng.current_surah_id} · {eng.total_ayat} ayat")
+        juz_label = format_juz_label(eng.current_surah_juz)
+        tag_parts = [f"Surat {eng.current_surah_id}"]
+        if juz_label:
+            tag_parts.append(juz_label)
+        tag_parts.append(f"{eng.total_ayat} ayat")
+        self.surah_tag_label.setText(" · ".join(tag_parts))
         self.progress_bar.setMaximum(max(1, eng.total_chunks))
         self.progress_bar.setValue(eng.current_index)
         self.ayah_info_label.setText(
@@ -669,7 +796,12 @@ class MainWindow(QMainWindow):
             self._show_completion()
             return
 
-        self.hint_label.setText(HINT_DEFAULT)
+        if resumed:
+            self.hint_label.setText(
+                f"Melanjutkan dari Ayat {eng.current_ayah} — pilih lanjutan ayatnya 👇"
+            )
+        else:
+            self.hint_label.setText(HINT_DEFAULT)
         choices = eng.get_current_choices()
         for i, btn in enumerate(self.choice_buttons):
             btn.reset_state()
@@ -695,6 +827,9 @@ class MainWindow(QMainWindow):
         if result["correct"]:
             self._is_transitioning = True
             self._hint_timer.stop()
+            self._cooldown_timer.stop()
+            self._cooldown_deadline = 0.0
+            self._set_hint_state("default")
             for btn in self.choice_buttons:
                 if btn is not clicked:
                     btn.reset_state()
@@ -708,9 +843,20 @@ class MainWindow(QMainWindow):
                 self.audio_player.play_chunk(self.engine.current_surah_id, chunk_idx)
             self._next_turn_timer.start(CORRECT_PAUSE_MS)
         else:
-            clicked.show_wrong_and_disable(WRONG_DISABLE_MS)
-            self.hint_label.setText(HINT_WRONG)
-            self._hint_timer.start(1200)
+            if hasattr(self.audio_player, "play_wrong_sound"):
+                self.audio_player.play_wrong_sound()
+            cooldown_ms = int(result.get("cooldown_ms", WRONG_DISABLE_MS))
+            clicked.show_wrong_and_disable(cooldown_ms)
+            for btn in self.choice_buttons:
+                if btn is not clicked:
+                    btn.show_cooldown(cooldown_ms)
+            if result.get("rate_limited"):
+                self._start_rate_limit_countdown(cooldown_ms)
+            else:
+                self._cooldown_timer.stop()
+                self._set_hint_state("default")
+                self.hint_label.setText(HINT_WRONG)
+                self._hint_timer.start(1200)
 
     def _finish_correct_transition(self) -> None:
         self._is_transitioning = False

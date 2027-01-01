@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { ChunkAudioPlayer } from '../src/core/audioPlayer.js';
-import { FONT_SIZE_MUSHAF_DEFAULT } from '../src/core/constants.js';
+import {
+  FONT_SIZE_MUSHAF_DEFAULT,
+  RATE_LIMIT_COOLDOWN_MS,
+  RATE_LIMIT_MAX_COOLDOWN_MS,
+  RATE_LIMIT_STEP_MS,
+  WRONG_DISABLE_MS,
+} from '../src/core/constants.js';
 import { GameEngine } from '../src/core/gameEngine.js';
 import { normalizeSuratData, repairSaveData, StorageManager } from '../src/data/storageManager.js';
 import { toArabicDigits } from '../src/ui/mushafView.js';
@@ -120,8 +126,8 @@ describe('GameEngine parity with desktop', () => {
   });
 });
 
-describe('Synced Juz 30 dataset & audio timings integrity', () => {
-  it('loads all 38 surahs and 571 ayat with valid choices', () => {
+describe('Synced full Quran (Juz 1–30) dataset & audio timings integrity', () => {
+  it('loads all 114 surahs and 6236 ayat across Juz 1–30 with valid choices', () => {
     const rawSurat = JSON.parse(
       fs.readFileSync(path.join(assetsDir, 'data_surat.json'), 'utf-8')
     );
@@ -129,20 +135,25 @@ describe('Synced Juz 30 dataset & audio timings integrity', () => {
     const engine = new GameEngine(sm, createSeededRng(123));
 
     const list = engine.getSurahList();
-    const expectedIds = ['1', ...Array.from({ length: 37 }, (_, i) => String(78 + i))];
+    const expectedIds = Array.from({ length: 114 }, (_, i) => String(i + 1));
     expect(list.map((s) => s.id)).toEqual(expectedIds);
-    expect(list.reduce((sum, s) => sum + s.ayat_count, 0)).toBe(571);
+    expect(list.reduce((sum, s) => sum + s.ayat_count, 0)).toBe(6236);
 
+    const coveredJuz = new Set();
     for (const item of list) {
+      expect(item.juz.length).toBeGreaterThan(0);
+      item.juz.forEach((j) => coveredJuz.add(j));
       engine.selectSurah(item.id);
       expect(engine.showsAyahMarkers).toBe(true);
       const choices = engine.getCurrentChoices();
       expect(choices).toHaveLength(3);
       expect(new Set(choices).size).toBe(3);
     }
+    expect(coveredJuz.size).toBe(30);
+    expect(list.find((s) => s.id === '2').juz).toEqual([1, 2, 3]);
   });
 
-  it('has valid monotonic audio timings and MP3 files for all 1298 chunks', () => {
+  it('has valid monotonic audio timings for all 33772 chunks and bundled/on-demand audio sources', () => {
     const rawSurat = JSON.parse(
       fs.readFileSync(path.join(assetsDir, 'data_surat.json'), 'utf-8')
     );
@@ -150,6 +161,7 @@ describe('Synced Juz 30 dataset & audio timings integrity', () => {
       fs.readFileSync(path.join(assetsDir, 'audio', 'timings.json'), 'utf-8')
     );
 
+    const bundledIds = new Set(['1', ...Array.from({ length: 37 }, (_, i) => String(78 + i))]);
     const sm = new StorageManager({ suratData: rawSurat, storage: createMemoryStorage() });
     const engine = new GameEngine(sm, createSeededRng(7));
     const player = new ChunkAudioPlayer({ timingsData: rawTimings, enabled: true });
@@ -160,9 +172,15 @@ describe('Synced Juz 30 dataset & audio timings integrity', () => {
     for (const item of engine.getSurahList()) {
       engine.selectSurah(item.id);
       expect(player.hasSurahAudio(item.id)).toBe(true);
-      const mp3File = path.join(assetsDir, 'audio', rawTimings.surahs[item.id].file);
-      expect(fs.existsSync(mp3File)).toBe(true);
-      expect(fs.statSync(mp3File).size).toBeGreaterThan(10_000);
+      if (bundledIds.has(item.id)) {
+        expect(player.isBundledSurah(item.id)).toBe(true);
+        const mp3File = path.join(assetsDir, 'audio', rawTimings.surahs[item.id].file);
+        expect(fs.existsSync(mp3File)).toBe(true);
+        expect(fs.statSync(mp3File).size).toBeGreaterThan(10_000);
+      } else {
+        expect(player.isBundledSurah(item.id)).toBe(false);
+        expect(player.getSurahUrl(item.id)).toMatch(/^https:\/\//);
+      }
 
       let prevStart = -1;
       for (let ci = 0; ci < engine.totalChunks; ci += 1) {
@@ -177,6 +195,131 @@ describe('Synced Juz 30 dataset & audio timings integrity', () => {
       }
     }
 
-    expect(totalChecked).toBe(1298);
+    expect(totalChecked).toBe(33772);
+  });
+});
+
+describe('Resume murojaah persistence & repair', () => {
+  it('saves mid-surah progress, resumes after reload, restarts, and clears on completion', () => {
+    const storage = createMemoryStorage();
+    const sm1 = new StorageManager({ storage });
+    const eng1 = new GameEngine(sm1, createSeededRng(11));
+    expect(eng1.getResumeInfo()).toBeNull();
+
+    // Answer first 3 chunks of Al-Fatihah (ayah 1 done, now on ayah 2)
+    expect(eng1.selectSurah('1')).toBe(false);
+    for (let idx = 0; idx < 3; idx += 1) {
+      expect(eng1.submitAnswer(eng1.currentChunks[idx]).correct).toBe(true);
+    }
+    expect(eng1.currentIndex).toBe(3);
+    expect(eng1.currentAyah).toBe(2);
+
+    // Simulate closing and reopening the app
+    const sm2 = new StorageManager({ storage });
+    const eng2 = new GameEngine(sm2, createSeededRng(11));
+    const info = eng2.getResumeInfo();
+    expect(info).not.toBeNull();
+    expect(info.surah_id).toBe('1');
+    expect(info.chunk_index).toBe(3);
+    expect(info.current_ayah).toBe(2);
+    expect(info.total_ayat).toBe(7);
+
+    const listEntry = eng2.getSurahList().find((s) => s.id === '1');
+    expect(listEntry.progress_chunks).toBe(3);
+    expect(listEntry.progress_ayah).toBe(2);
+
+    // Selecting surah resumes at chunk 3 (ayah 2)
+    expect(eng2.selectSurah('1')).toBe(true);
+    expect(eng2.currentIndex).toBe(3);
+    expect(eng2.currentAyah).toBe(2);
+    expect(eng2.revealed).toHaveLength(3);
+
+    // Selecting with resume: false restarts from chunk 0 and clears saved progress
+    expect(eng2.selectSurah('1', { resume: false })).toBe(false);
+    expect(eng2.currentIndex).toBe(0);
+    expect(eng2.getResumeInfo()).toBeNull();
+
+    // Play Al-Ikhlas partially then finish it -> progress cleared on completion
+    eng2.selectSurah('112');
+    eng2.submitAnswer(eng2.currentChunks[0]);
+    expect(eng2.getSavedProgress('112')).toBe(1);
+    for (let idx = 1; idx < eng2.totalChunks; idx += 1) {
+      eng2.submitAnswer(eng2.currentChunks[idx]);
+    }
+    expect(eng2.isCompleted).toBe(true);
+    expect(eng2.getSavedProgress('112')).toBe(0);
+    expect(eng2.getResumeInfo()).toBeNull();
+  });
+
+  it('repairs invalid surah_progress and dangling last_surah_id', () => {
+    const { data, modified } = repairSaveData({
+      stars: 4,
+      completed_surahs: [],
+      surah_progress: { '1': -1, '112': 2, bad: 'x', flag: true },
+      last_surah_id: '999',
+    });
+    expect(modified).toBe(true);
+    expect(data.surah_progress).toEqual({ '112': 2 });
+    expect(data.last_surah_id).toBeNull();
+  });
+});
+
+describe('Anti-guess rate limiter & wrong-answer buzzer parity', () => {
+  it('locks briefly on 1st wrong, escalates cooldown on consecutive wrongs, and resets on correct', () => {
+    let now = 1000;
+    const sm = new StorageManager({ storage: createMemoryStorage() });
+    const engine = new GameEngine(sm, createSeededRng(9), () => now);
+    engine.selectSurah('112');
+
+    const choices = engine.getCurrentChoices();
+    const expected = engine.currentChunks[0];
+    const wrongs = choices.filter((c) => c !== expected);
+
+    // 1st wrong tap -> standard 500ms anti-mash lock
+    const r1 = engine.submitAnswer(wrongs[0]);
+    expect(r1.correct).toBe(false);
+    expect(r1.wrong_streak).toBe(1);
+    expect(r1.rate_limited).toBe(false);
+    expect(r1.cooldown_ms).toBe(WRONG_DISABLE_MS);
+
+    // 2nd consecutive wrong tap -> rate-limited cooldown
+    now += 600;
+    const r2 = engine.submitAnswer(wrongs[1]);
+    expect(r2.correct).toBe(false);
+    expect(r2.wrong_streak).toBe(2);
+    expect(r2.rate_limited).toBe(true);
+    expect(r2.cooldown_ms).toBe(RATE_LIMIT_COOLDOWN_MS);
+
+    // 3rd consecutive wrong tap -> escalated cooldown
+    now += 600;
+    const r3 = engine.submitAnswer(wrongs[0]);
+    expect(r3.rate_limited).toBe(true);
+    expect(r3.cooldown_ms).toBe(
+      Math.min(RATE_LIMIT_MAX_COOLDOWN_MS, RATE_LIMIT_COOLDOWN_MS + RATE_LIMIT_STEP_MS)
+    );
+
+    // Correct answer resets wrongStreak
+    const rc = engine.submitAnswer(expected);
+    expect(rc.correct).toBe(true);
+    expect(rc.wrong_streak).toBe(0);
+    expect(rc.rate_limited).toBe(false);
+    expect(engine.wrongStreak).toBe(0);
+
+    // After window expires, next chunk single wrong tap is not rate-limited
+    now += 10_000;
+    const nextChoices = engine.getCurrentChoices();
+    const nextExpected = engine.currentChunks[1];
+    const nextWrong = nextChoices.find((c) => c !== nextExpected);
+    const r4 = engine.submitAnswer(nextWrong);
+    expect(r4.rate_limited).toBe(false);
+    expect(r4.cooldown_ms).toBe(WRONG_DISABLE_MS);
+  });
+
+  it('respects muted state in ChunkAudioPlayer.playWrongSound()', () => {
+    const player = new ChunkAudioPlayer({ enabled: false });
+    expect(player.playWrongSound()).toBe(false);
+    player.setEnabled(true);
+    // In Node test environment without Web Audio API, gracefully returns false without throwing
+    expect(player.playWrongSound()).toBe(false);
   });
 });

@@ -33,6 +33,7 @@ from core.constants import (
     SHAKE_DURATION_MS,
     WRONG_DISABLE_MS,
 )
+from core.game_engine import format_juz_label
 from data.file_manager import resource_path
 
 _ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
@@ -149,6 +150,16 @@ class AnimatedChoiceButton(QPushButton):
         self._set_answer_state("wrong")
         self.setEnabled(False)
         self.shake()
+        self._recover_timer.start(max(0, int(disable_ms)))
+
+    def show_cooldown(self, disable_ms: int = WRONG_DISABLE_MS) -> None:
+        """Temporarily lock this choice button during anti-guess cooldown."""
+        self._recover_timer.stop()
+        if self._shake_anim.state() == QAbstractAnimation.Running:
+            self._shake_anim.stop()
+            self._snap_back_to_base()
+        self._set_answer_state("cooldown")
+        self.setEnabled(False)
         self._recover_timer.start(max(0, int(disable_ms)))
 
     def _recover_from_wrong(self) -> None:
@@ -327,7 +338,9 @@ class SurahCard(QPushButton):
         super().__init__(parent)
         self.setObjectName("SurahCard")
         self.surah_id = str(item["id"])
+        in_progress = int(item.get("progress_chunks", 0)) > 0
         self.setProperty("completed", "true" if item.get("completed") else "false")
+        self.setProperty("inProgress", "true" if in_progress else "false")
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumWidth(154)
         self.setFixedHeight(114)
@@ -355,7 +368,13 @@ class SurahCard(QPushButton):
         top_row.addWidget(number, alignment=Qt.AlignLeft | Qt.AlignVCenter)
         top_row.addStretch(1)
 
-        if item.get("completed"):
+        if in_progress:
+            prog = make_label(
+                f"▶ Ayat {item['progress_ayah']}/{item['ayat_count']}",
+                "SurahProgressBadge",
+            )
+            top_row.addWidget(prog, alignment=Qt.AlignRight | Qt.AlignVCenter)
+        elif item.get("completed"):
             done = make_label("🌟 Selesai", "SurahDone")
             top_row.addWidget(done, alignment=Qt.AlignRight | Qt.AlignVCenter)
         layout.addLayout(top_row)
@@ -368,6 +387,8 @@ class SurahCard(QPushButton):
         layout.addWidget(arabic, alignment=Qt.AlignHCenter)
 
         latin = make_label(item["nama"], "SurahLatin")
-        meta = make_label(f"{item['ayat_count']} ayat", "SurahMeta")
+        juz_text = format_juz_label(item.get("juz", []))
+        meta_text = f"{item['ayat_count']} ayat · {juz_text}" if juz_text else f"{item['ayat_count']} ayat"
+        meta = make_label(meta_text, "SurahMeta")
         layout.addWidget(latin, alignment=Qt.AlignHCenter)
         layout.addWidget(meta, alignment=Qt.AlignHCenter)

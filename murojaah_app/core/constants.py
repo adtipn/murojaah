@@ -96,6 +96,14 @@ WRONG_DISABLE_MS = 500
 SHAKE_DURATION_MS = 360
 SHAKE_AMPLITUDE_PX = 10
 
+# Anti-guess rate limiter (locks all choices briefly on wrong tap, escalates on spam)
+RATE_LIMIT_WRONG_THRESHOLD = 2
+RATE_LIMIT_WINDOW_MS = 4000
+RATE_LIMIT_MAX_ATTEMPTS = 3
+RATE_LIMIT_COOLDOWN_MS = 2500
+RATE_LIMIT_STEP_MS = 1000
+RATE_LIMIT_MAX_COOLDOWN_MS = 5000
+
 # ---------------------------------------------------------------------------
 # UI copy
 # ---------------------------------------------------------------------------
@@ -108,3 +116,5 @@ LISTEN_AYAH_LABEL = "🔊 Dengar"
 HINT_AUDIO_LABEL = "🎧 Bantu"
 LISTEN_SURAH_LABEL = "🔊 Dengar Surat"
 STOP_AUDIO_LABEL = "⏹ Berhenti"
+RESUME_LABEL = "▶ Lanjutkan"
+RESTART_SURAH_LABEL = "↺ Mulai Ulang"

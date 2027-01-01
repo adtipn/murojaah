@@ -53,9 +53,19 @@ export function normalizeSuratData(data) {
       return null;
     }
 
+    let juzClean = [];
+    if (Array.isArray(entry.juz)) {
+      juzClean = [
+        ...new Set(
+          entry.juz.filter((j) => Number.isInteger(j) && j >= 1 && j <= 30)
+        ),
+      ].sort((a, b) => a - b);
+    }
+
     normalized[String(sid)] = {
       nama,
       nama_arab: String(entry.nama_arab ?? ''),
+      juz: juzClean,
       ayat: ayatClean,
       legacy,
     };
@@ -118,6 +128,44 @@ export function repairSaveData(raw) {
     }
   }
 
+  // Surah in-progress tracking
+  const surahProgress = {};
+  const rawProgress = working.surah_progress;
+  if (rawProgress === undefined) {
+    modified = true;
+  } else if (!isPlainObject(rawProgress)) {
+    modified = true;
+  } else {
+    for (const [sid, chunkIdx] of Object.entries(rawProgress)) {
+      const sidStr = String(sid);
+      if (sidStr !== sid) {
+        modified = true;
+      }
+      if (typeof chunkIdx === 'boolean' || !Number.isInteger(chunkIdx) || chunkIdx <= 0) {
+        modified = true;
+        continue;
+      }
+      surahProgress[sidStr] = chunkIdx;
+    }
+  }
+
+  let lastSurahId = null;
+  if (!('last_surah_id' in working)) {
+    modified = true;
+  }
+  const rawLastSurah = working.last_surah_id;
+  if (rawLastSurah !== null && rawLastSurah !== undefined) {
+    const candidate = String(rawLastSurah);
+    if (candidate in surahProgress) {
+      if (candidate !== rawLastSurah) {
+        modified = true;
+      }
+      lastSurahId = candidate;
+    } else {
+      modified = true;
+    }
+  }
+
   // Settings
   let rawSettings = working.settings;
   if (!isPlainObject(rawSettings)) {
@@ -157,6 +205,8 @@ export function repairSaveData(raw) {
     data: {
       stars,
       completed_surahs: completed,
+      surah_progress: surahProgress,
+      last_surah_id: lastSurahId,
       settings: {
         theme,
         font_size: clampedFontSize,

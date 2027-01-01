@@ -158,6 +158,7 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
     }}
 
     QLabel#HintLabel {{ font-size: 15px; font-weight: 700; color: {t['muted']}; }}
+    QLabel#HintLabel[hintState="rateLimited"] {{ color: {COLOR_WRONG_DARK}; }}
 
     QPushButton#ChoiceButton {{
         background: {t['btn']};
@@ -181,6 +182,11 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
         background: {COLOR_WRONG};
         border-bottom: 6px solid {COLOR_WRONG_DARK};
     }}
+    QPushButton#ChoiceButton[answerState="cooldown"] {{
+        background: {t['frame_soft']};
+        color: {t['muted']};
+        border-bottom: 6px solid {t['frame']};
+    }}
 
     /* ---------------- Surah picker page ---------------- */
     QLabel#PageTitle {{ font-size: 20px; font-weight: 800; color: {t['ink']}; }}
@@ -196,6 +202,32 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
         min-height: 24px;
     }}
     QLineEdit#SearchInput:focus {{ border-color: {t['btn']}; }}
+
+    QComboBox#JuzFilter {{
+        background: {t['card']};
+        color: {t['ink']};
+        border: 2px solid {t['frame_soft']};
+        border-radius: 14px;
+        padding: 5px 12px;
+        font-size: 12px;
+        font-weight: 700;
+        min-height: 24px;
+        min-width: 108px;
+    }}
+    QComboBox#JuzFilter:hover, QComboBox#JuzFilter:focus {{
+        border-color: {t['btn']};
+    }}
+    QComboBox#JuzFilter::drop-down {{
+        border: none;
+        width: 20px;
+    }}
+    QComboBox#JuzFilter QAbstractItemView {{
+        background: {t['card']};
+        color: {t['ink']};
+        border: 1px solid {t['frame']};
+        selection-background-color: {t['btn']};
+        selection-color: #FFFFFF;
+    }}
 
     QPushButton#FilterPill {{
         background: {t['card']};
@@ -213,6 +245,27 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
         border-color: {t['btn']};
     }}
 
+    QFrame#ResumeBanner {{
+        background: {t['paper']};
+        border: 2px solid {t['btn']};
+        border-radius: 18px;
+    }}
+    QLabel#ResumeKicker {{
+        font-size: 11px;
+        font-weight: 800;
+        color: {t['btn_dark']};
+    }}
+    QLabel#ResumeSurahTitle {{
+        font-size: 16px;
+        font-weight: 800;
+        color: {t['ink']};
+    }}
+    QLabel#ResumeMeta {{
+        font-size: 12px;
+        font-weight: 600;
+        color: {t['muted']};
+    }}
+
     QPushButton#SurahCard {{
         background: {t['paper']};
         border: 2px solid {t['frame']};
@@ -220,6 +273,9 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
     }}
     QPushButton#SurahCard[completed="true"] {{
         border-color: {COLOR_CORRECT};
+    }}
+    QPushButton#SurahCard[inProgress="true"] {{
+        border-color: {t['btn']};
     }}
     QPushButton#SurahCard:hover {{
         background: {t['highlight']};
@@ -239,6 +295,14 @@ def build_stylesheet(theme_name: str = DEFAULT_THEME) -> str:
         background: {COLOR_STAR_BG};
         color: {COLOR_STAR_TEXT};
         border: 1px solid {COLOR_STAR_BORDER};
+        border-radius: 9px;
+        padding: 1px 6px;
+        font-size: 10px;
+        font-weight: 800;
+    }}
+    QLabel#SurahProgressBadge {{
+        background: {t['btn']};
+        color: #FFFFFF;
         border-radius: 9px;
         padding: 1px 6px;
         font-size: 10px;

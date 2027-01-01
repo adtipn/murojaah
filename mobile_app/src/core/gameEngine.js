@@ -7,7 +7,14 @@ import {
   CHOICES_COUNT,
   FONT_SIZE_MUSHAF_MAX,
   FONT_SIZE_MUSHAF_MIN,
+  RATE_LIMIT_COOLDOWN_MS,
+  RATE_LIMIT_MAX_ATTEMPTS,
+  RATE_LIMIT_MAX_COOLDOWN_MS,
+  RATE_LIMIT_STEP_MS,
+  RATE_LIMIT_WINDOW_MS,
+  RATE_LIMIT_WRONG_THRESHOLD,
   THEMES,
+  WRONG_DISABLE_MS,
 } from './constants.js';
 
 export function compareSurahIds(a, b) {
@@ -19,6 +26,12 @@ export function compareSurahIds(a, b) {
   if (aIsNum) return -1;
   if (bIsNum) return 1;
   return a.localeCompare(b);
+}
+
+export function formatJuzLabel(juzList) {
+  if (!Array.isArray(juzList) || juzList.length === 0) return '';
+  if (juzList.length === 1) return `Juz ${juzList[0]}`;
+  return `Juz ${juzList[0]}–${juzList[juzList.length - 1]}`;
 }
 
 function sampleUnique(pool, count, rng) {
@@ -40,9 +53,10 @@ function shuffleInPlace(items, rng) {
 }
 
 export class GameEngine {
-  constructor(storageManager, rng = Math.random) {
+  constructor(storageManager, rng = Math.random, clockMs = () => Date.now()) {
     this._storage = storageManager;
     this._rng = typeof rng === 'function' ? rng : Math.random;
+    this._clockMs = typeof clockMs === 'function' ? clockMs : () => Date.now();
 
     this._surahs = storageManager.loadSuratData().surat;
     this._save = storageManager.loadSaveData();
@@ -52,6 +66,8 @@ export class GameEngine {
     this._chunks = [];
     this._currentIndex = 0;
     this._wrongCount = 0;
+    this._wrongStreak = 0;
+    this._recentWrongTimes = [];
     this._starsThisRound = 0;
     this._cachedChoices = null;
     this._loadChunks();
@@ -102,6 +118,10 @@ export class GameEngine {
 
   get currentSurahArabicName() {
     return String(this._surahs[this._currentSurahId].nama_arab ?? '');
+  }
+
+  get currentSurahJuz() {
+    return [...(this._surahs[this._currentSurahId].juz ?? [])];
   }
 
   get showsAyahMarkers() {
@@ -155,8 +175,87 @@ export class GameEngine {
     return this._wrongCount;
   }
 
+  get wrongStreak() {
+    return this._wrongStreak;
+  }
+
   get starsThisRound() {
     return this._starsThisRound;
+  }
+
+  _surahTotalChunks(surahId) {
+    return this._surahs[surahId].ayat.reduce((sum, a) => sum + a.length, 0);
+  }
+
+  _ayahForChunkIndex(surahId, chunkIndex) {
+    const ayat = this._surahs[surahId].ayat;
+    let running = 0;
+    for (let ai = 0; ai < ayat.length; ai += 1) {
+      running += ayat[ai].length;
+      if (chunkIndex < running) {
+        return ai + 1;
+      }
+    }
+    return ayat.length;
+  }
+
+  _pickFallbackLastSurah() {
+    const progress = this._save.surah_progress ?? {};
+    for (const sid of Object.keys(progress)) {
+      if (this.getSavedProgress(sid) > 0) {
+        return sid;
+      }
+    }
+    return null;
+  }
+
+  getSavedProgress(surahId) {
+    const key = String(surahId);
+    if (!(key in this._surahs)) return 0;
+    const raw = this._save.surah_progress?.[key] ?? 0;
+    if (typeof raw === 'boolean' || !Number.isInteger(raw)) return 0;
+    const total = this._surahTotalChunks(key);
+    if (raw > 0 && raw < total) return raw;
+    return 0;
+  }
+
+  getResumeInfo() {
+    let sid = this._save.last_surah_id;
+    if (!sid || this.getSavedProgress(sid) <= 0) {
+      sid = this._pickFallbackLastSurah();
+    }
+    if (!sid) return null;
+    const chunkIdx = this.getSavedProgress(sid);
+    if (chunkIdx <= 0) return null;
+    const entry = this._surahs[sid];
+    return {
+      surah_id: sid,
+      nama: String(entry.nama),
+      nama_arab: String(entry.nama_arab ?? ''),
+      chunk_index: chunkIdx,
+      total_chunks: this._surahTotalChunks(sid),
+      current_ayah: this._ayahForChunkIndex(sid, chunkIdx),
+      total_ayat: entry.ayat.length,
+    };
+  }
+
+  clearSurahProgress(surahId) {
+    const key = String(surahId);
+    if (!this._save.surah_progress) {
+      this._save.surah_progress = {};
+    }
+    let changed = false;
+    if (key in this._save.surah_progress) {
+      delete this._save.surah_progress[key];
+      changed = true;
+    }
+    if (this._save.last_surah_id === key) {
+      this._save.last_surah_id = this._pickFallbackLastSurah();
+      changed = true;
+    }
+    if (changed) {
+      this._persist();
+    }
   }
 
   getSurahList() {
@@ -165,13 +264,17 @@ export class GameEngine {
       .sort(compareSurahIds)
       .map((sid) => {
         const entry = this._surahs[sid];
+        const progChunks = this.getSavedProgress(sid);
         return {
           id: sid,
           nama: String(entry.nama),
           nama_arab: String(entry.nama_arab ?? ''),
+          juz: [...(entry.juz ?? [])],
           ayat_count: entry.ayat.length,
-          chunk_count: entry.ayat.reduce((sum, a) => sum + a.length, 0),
+          chunk_count: this._surahTotalChunks(sid),
           completed: done.has(sid),
+          progress_chunks: progChunks,
+          progress_ayah: progChunks > 0 ? this._ayahForChunkIndex(sid, progChunks) : 0,
         };
       });
   }
@@ -226,7 +329,7 @@ export class GameEngine {
   }
 
   // ------------------------------------------------------------------ flow
-  selectSurah(surahId) {
+  selectSurah(surahId, { resume = true } = {}) {
     const key = String(surahId);
     if (!(key in this._surahs)) {
       throw new Error(`Unknown surah ID: ${surahId}`);
@@ -234,11 +337,29 @@ export class GameEngine {
     this._currentSurahId = key;
     this._loadChunks();
     this.resetCurrentSurah();
+
+    if (!resume) {
+      this.clearSurahProgress(key);
+      return false;
+    }
+
+    const savedIdx = this.getSavedProgress(key);
+    if (savedIdx > 0) {
+      this._currentIndex = savedIdx;
+      if (this._save.last_surah_id !== key) {
+        this._save.last_surah_id = key;
+        this._persist();
+      }
+      return true;
+    }
+    return false;
   }
 
   resetCurrentSurah() {
     this._currentIndex = 0;
     this._wrongCount = 0;
+    this._wrongStreak = 0;
+    this._recentWrongTimes = [];
     this._starsThisRound = 0;
     this._cachedChoices = null;
   }
@@ -291,6 +412,9 @@ export class GameEngine {
         chunk: selected,
         chunk_index: null,
         ayah_completed: false,
+        wrong_streak: this._wrongStreak,
+        rate_limited: false,
+        cooldown_ms: 0,
       };
     }
 
@@ -299,8 +423,21 @@ export class GameEngine {
       this._save.stars = this.stars + 1;
       this._starsThisRound += 1;
       this._currentIndex += 1;
-      if (this.isCompleted && !this._save.completed_surahs.includes(this._currentSurahId)) {
-        this._save.completed_surahs.push(this._currentSurahId);
+      this._wrongStreak = 0;
+      if (!this._save.surah_progress) {
+        this._save.surah_progress = {};
+      }
+      if (this.isCompleted) {
+        if (!this._save.completed_surahs.includes(this._currentSurahId)) {
+          this._save.completed_surahs.push(this._currentSurahId);
+        }
+        delete this._save.surah_progress[this._currentSurahId];
+        if (this._save.last_surah_id === this._currentSurahId) {
+          this._save.last_surah_id = this._pickFallbackLastSurah();
+        }
+      } else {
+        this._save.surah_progress[this._currentSurahId] = this._currentIndex;
+        this._save.last_surah_id = this._currentSurahId;
       }
       this._persist();
       this._cachedChoices = null;
@@ -311,10 +448,36 @@ export class GameEngine {
         chunk: selected,
         chunk_index: target.index,
         ayah_completed: target.isAyahEnd,
+        wrong_streak: 0,
+        rate_limited: false,
+        cooldown_ms: 0,
       };
     }
 
     this._wrongCount += 1;
+    this._wrongStreak += 1;
+    const now = Number(this._clockMs());
+    const cutoff = now - RATE_LIMIT_WINDOW_MS;
+    this._recentWrongTimes = this._recentWrongTimes.filter((t) => t >= cutoff);
+    this._recentWrongTimes.push(now);
+
+    const rateLimited =
+      this._wrongStreak >= RATE_LIMIT_WRONG_THRESHOLD ||
+      this._recentWrongTimes.length >= RATE_LIMIT_MAX_ATTEMPTS;
+
+    let cooldownMs = WRONG_DISABLE_MS;
+    if (rateLimited) {
+      const extra = Math.max(
+        0,
+        this._wrongStreak - RATE_LIMIT_WRONG_THRESHOLD,
+        this._recentWrongTimes.length - RATE_LIMIT_MAX_ATTEMPTS
+      );
+      cooldownMs = Math.min(
+        RATE_LIMIT_MAX_COOLDOWN_MS,
+        RATE_LIMIT_COOLDOWN_MS + extra * RATE_LIMIT_STEP_MS
+      );
+    }
+
     return {
       correct: false,
       stars: this.stars,
@@ -322,6 +485,9 @@ export class GameEngine {
       chunk: selected,
       chunk_index: target.index,
       ayah_completed: false,
+      wrong_streak: this._wrongStreak,
+      rate_limited: rateLimited,
+      cooldown_ms: cooldownMs,
     };
   }
 }

@@ -96,6 +96,14 @@
                   ✕
                 </button>
               </div>
+              <select
+                id="juz-filter"
+                class="juz-select"
+                aria-label="Saring surat berdasarkan Juz"
+                title="Saring surat berdasarkan Juz 1–30"
+              >
+                <option value="all">Semua Juz</option>
+              </select>
               <div class="filter-pills" role="group" aria-label="Filter status surat">
                 <button
                   id="filter-all"
@@ -122,6 +130,32 @@
                   Selesai
                 </button>
               </div>
+            </div>
+          </div>
+
+          <div id="resume-banner" class="resume-banner" hidden>
+            <div class="resume-info">
+              <span class="resume-kicker">📖 Lanjutkan Murojaah</span>
+              <div id="resume-surah-title" class="resume-surah-title"></div>
+              <div id="resume-meta" class="resume-meta"></div>
+            </div>
+            <div class="resume-actions">
+              <button
+                id="resume-restart-btn"
+                type="button"
+                class="ctrl-btn"
+                title="Mulai ulang surat ini dari ayat 1"
+              >
+                ↺ Mulai Ulang
+              </button>
+              <button
+                id="resume-continue-btn"
+                type="button"
+                class="primary-btn resume-primary-btn"
+                title="Lanjutkan murojaah dari ayat terakhir"
+              >
+                ▶ Lanjutkan
+              </button>
             </div>
           </div>
 

@@ -141,9 +141,17 @@ class FileManager:
             else:
                 return None
 
+            raw_juz = entry.get("juz")
+            juz_clean: list[int] = []
+            if isinstance(raw_juz, list):
+                juz_clean = sorted(
+                    {int(j) for j in raw_juz if not isinstance(j, bool) and isinstance(j, int) and 1 <= j <= 30}
+                )
+
             normalized[str(sid)] = {
                 "nama": nama,
                 "nama_arab": str(entry.get("nama_arab", "")),
+                "juz": juz_clean,
                 "ayat": ayat_clean,
                 "legacy": legacy,
             }
@@ -209,6 +217,38 @@ class FileManager:
             if item_str not in completed:
                 completed.append(item_str)
 
+        raw_progress = raw.get("surah_progress")
+        surah_progress: dict[str, int] = {}
+        if raw_progress is None:
+            if "surah_progress" not in raw:
+                modified = True
+        elif not isinstance(raw_progress, dict):
+            modified = True
+        else:
+            for sid, chunk_idx in raw_progress.items():
+                sid_str = str(sid)
+                if sid_str != sid:
+                    modified = True
+                if isinstance(chunk_idx, bool) or not isinstance(chunk_idx, int) or chunk_idx <= 0:
+                    modified = True
+                    continue
+                surah_progress[sid_str] = chunk_idx
+
+        raw_last_surah = raw.get("last_surah_id")
+        if "last_surah_id" not in raw:
+            modified = True
+        if raw_last_surah is None:
+            last_surah_id: str | None = None
+        else:
+            candidate = str(raw_last_surah)
+            if candidate in surah_progress:
+                if candidate != raw_last_surah:
+                    modified = True
+                last_surah_id = candidate
+            else:
+                last_surah_id = None
+                modified = True
+
         raw_settings = raw.get("settings")
         if not isinstance(raw_settings, dict):
             raw_settings = {}
@@ -237,6 +277,8 @@ class FileManager:
         repaired = {
             "stars": stars,
             "completed_surahs": completed,
+            "surah_progress": surah_progress,
+            "last_surah_id": last_surah_id,
             "settings": {
                 "theme": theme,
                 "font_size": clamped,

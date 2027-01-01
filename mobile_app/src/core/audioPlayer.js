@@ -163,16 +163,31 @@ export class ChunkAudioPlayer {
 
   getSurahUrl(surahId) {
     const entry = this._surahs[String(surahId)];
-    if (!entry || typeof entry.file !== 'string' || !entry.file) {
-      return null;
+    if (!entry) return null;
+    if (entry.bundled === false && typeof entry.audio_url === 'string' && entry.audio_url) {
+      return entry.audio_url;
     }
-    return `${this.audioBaseUrl}/${entry.file}`;
+    if (typeof entry.file === 'string' && entry.file) {
+      return `${this.audioBaseUrl}/${entry.file}`;
+    }
+    if (typeof entry.audio_url === 'string' && entry.audio_url) {
+      return entry.audio_url;
+    }
+    return null;
+  }
+
+  isBundledSurah(surahId) {
+    const entry = this._surahs[String(surahId)];
+    return Boolean(entry && entry.bundled !== false && entry.file);
   }
 
   hasSurahAudio(surahId) {
     const entry = this._surahs[String(surahId)];
     return Boolean(
-      entry && Array.isArray(entry.chunks) && entry.chunks.length > 0 && entry.file
+      entry &&
+        Array.isArray(entry.chunks) &&
+        entry.chunks.length > 0 &&
+        (entry.file || entry.audio_url)
     );
   }
 
@@ -218,6 +233,7 @@ export class ChunkAudioPlayer {
     // Prepare HTMLAudioElement immediately
     if (this._htmlAudio) {
       this._htmlMediaReady = false;
+      this._htmlAudio.crossOrigin = url.startsWith('http') ? 'anonymous' : null;
       this._htmlAudio.src = url;
       this._htmlAudio.load();
     }
@@ -351,7 +367,8 @@ export class ChunkAudioPlayer {
       this._isPlaying = true;
       this._activeRange = chunkRange;
       this._emitPlaybackChange(true, chunkRange);
-      this._safetyTimer = setTimeout(() => this._finishPlayback(gen), 3500);
+      const isRemote = !this.isBundledSurah(this._loadedSurahId);
+      this._safetyTimer = setTimeout(() => this._finishPlayback(gen), isRemote ? 12000 : 3500);
     }
     return true;
   }
@@ -468,6 +485,52 @@ export class ChunkAudioPlayer {
     this._activeRange = null;
     if (wasPlaying) {
       this._emitPlaybackChange(false, null);
+    }
+  }
+
+  playWrongSound() {
+    if (!this._enabled) return false;
+    const ctx = this._ensureAudioContext();
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      const now = ctx.currentTime;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1200, now);
+      filter.connect(ctx.destination);
+
+      const scheduleTone = (startOffset, duration, startFreq, endFreq, peakGain) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + startOffset;
+        const t1 = t0 + duration;
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(startFreq, t0);
+        if (endFreq !== startFreq) {
+          osc.frequency.exponentialRampToValueAtTime(endFreq, t1);
+        }
+
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.012);
+        gain.gain.setValueAtTime(peakGain, Math.max(t0 + 0.012, t1 - 0.04));
+        gain.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+        osc.connect(gain);
+        gain.connect(filter);
+        osc.start(t0);
+        osc.stop(t1 + 0.01);
+      };
+
+      // Friendly two-tone descending "TE-TOOOT" buzzer
+      scheduleTone(0.0, 0.13, 330, 330, 0.22);
+      scheduleTone(0.16, 0.28, 220, 190, 0.24);
+      return true;
+    } catch {
+      return false;
     }
   }
 
